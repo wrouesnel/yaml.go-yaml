@@ -287,6 +287,47 @@ func WithQuotePreference(style QuoteStyle) Option {
 	return libyaml.WithQuotePreference(style)
 }
 
+// WithCustomPointerMarshaler registers a function which marshals the given
+// pointer.
+// It is like [CustomType].Marshal for a single value, and takes precedence
+// over it.
+// The function receives the pointer, and may return it to marshal the value as
+// usual.
+// It is only called where the value being marshaled holds the pointer itself.
+// After the pointer is returned, any function for its type is called.
+func WithCustomPointerMarshaler(ptr any, marshaler CustomMarshaler) Option {
+	return libyaml.WithCustomPointerMarshaler(ptr, marshaler)
+}
+
+// WithCustomPointerUnmarshaler registers a function which unmarshals into the
+// given pointer.
+// It is like [CustomType].Unmarshal for a single value, and takes
+// precedence over it.
+// The function for the type is not called, even if this one returns a
+// [SubstituteError].
+//
+// The address must be known in advance, as with the fields of a struct which is
+// the target of [Node.Load].
+// This allows an UnmarshalYAML method to pass context to the values it
+// contains.
+// Do not use it for inlined struct fields: the function is only called for those
+// which also have an UnmarshalYAML method.
+//
+// It cannot be used for pointers to pointers, or to a [Node].
+func WithCustomPointerUnmarshaler(ptr any, unmarshaler CustomUnmarshaler) Option {
+	return libyaml.WithCustomPointerUnmarshaler(ptr, unmarshaler)
+}
+
+// WithConstructorExclusions disables the UnmarshalYAML methods of the values at
+// the given pointers.
+// Custom unmarshalers still apply.
+//
+// This allows an UnmarshalYAML method to load its own receiver with
+// [Node.Load], without calling itself again.
+func WithConstructorExclusions(ptrs ...any) Option {
+	return libyaml.WithConstructorExclusions(ptrs...)
+}
+
 // Options combines multiple options into a single Option.
 // This is useful for creating option presets or combining version defaults
 // with custom options.

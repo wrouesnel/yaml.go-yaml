@@ -63,6 +63,10 @@ type Constructor struct {
 
 	// customUnmarshalers holds the per-type overrides from the options.
 	customUnmarshalers map[reflect.Type]CustomUnmarshaler
+	// customPointers holds the overrides for individual values.
+	customPointers map[any]CustomUnmarshaler
+	// excluded holds pointers to values whose methods are not called.
+	excluded map[any]bool
 	// substituted holds pointers to the values which are being constructed
 	// from a node supplied with SubstituteError.Once.
 	substituted map[any]bool
@@ -95,6 +99,8 @@ func NewConstructor(opts *Options) *Constructor {
 		mergeConfig:    plugin.MergeKeyConfig(),
 
 		customUnmarshalers: opts.CustomUnmarshalers,
+		customPointers:     opts.CustomPointerUnmarshalers,
+		excluded:           opts.ConstructorExclusions,
 		structs:            newStructInfoCache(opts.CustomUnmarshalers),
 	}
 }
@@ -879,8 +885,15 @@ func (c *Constructor) prepare(n *Node, out reflect.Value) (newout reflect.Value,
 		if out.CanAddr() {
 			outi := out.Addr().Interface()
 			// Custom unmarshalers take precedence over the type's methods.
-			if u := c.customUnmarshalers[out.Type()]; u != nil && !c.fieldNames && !c.substituted[outi] {
+			u := c.customPointers[outi]
+			if u == nil {
+				u = c.customUnmarshalers[out.Type()]
+			}
+			if u != nil && !c.fieldNames && !c.substituted[outi] {
 				return out, true, c.callCustomUnmarshaler(n, out, u)
+			}
+			if c.excluded[outi] {
+				continue
 			}
 			// Check for libyaml.constructor
 			if u, ok := outi.(constructor); ok {
@@ -1002,15 +1015,18 @@ func (c *Constructor) constructInline(n *Node, field reflect.Value) {
 		}
 		field = field.Elem()
 	}
-	if c.structs.hasCustom(field.Type()) {
+	ptr := field.Addr().Interface()
+	if c.structs.hasCustom(field.Type()) || c.customPointers[ptr] != nil || c.excluded[ptr] {
 		if c.inlined == nil {
 			c.inlined = make(map[any]bool)
 		}
-		ptr := field.Addr().Interface()
 		c.inlined[ptr] = true
 		defer delete(c.inlined, ptr)
 	}
-	c.prepare(n, field)
+	if _, constructed, _ := c.prepare(n, field); !constructed {
+		// The methods of the field are excluded.
+		c.Construct(n, field)
+	}
 }
 
 // callLegacyConstructor invokes the UnmarshalYAML method on a value

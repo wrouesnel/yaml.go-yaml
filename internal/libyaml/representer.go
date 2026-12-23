@@ -35,6 +35,7 @@ type Representer struct {
 	quotePreference       QuoteStyle
 	formatDumpError       func(*DumpError) string
 	customMarshalers      map[reflect.Type]CustomMarshaler
+	customPointers        map[any]CustomMarshaler
 	customDepth           int
 }
 
@@ -49,6 +50,7 @@ func NewRepresenter(opts *Options) *Representer {
 		quotePreference:       opts.QuotePreference,
 		formatDumpError:       opts.FormatDumpError,
 		customMarshalers:      opts.CustomMarshalers,
+		customPointers:        opts.CustomPointerMarshalers,
 	}
 }
 
@@ -83,14 +85,15 @@ func (r *Representer) represent(tag string, in reflect.Value) *Node {
 	return r.representExcept(tag, in, nil)
 }
 
-// representExcept is represent, ignoring the custom marshaler for except.
-// This allows a custom marshaler to return a value of the type it handles.
-func (r *Representer) representExcept(tag string, in reflect.Value, except reflect.Type) *Node {
+// representExcept is represent, ignoring the custom marshaler for except, which
+// is a [reflect.Type] or a pointer.
+// This allows a custom marshaler to return a value that it handles.
+func (r *Representer) representExcept(tag string, in reflect.Value, except any) *Node {
 	tag = shortTag(tag)
 	if !in.IsValid() || in.Kind() == reflect.Pointer && in.IsNil() {
 		return r.nilv()
 	}
-	if len(r.customMarshalers) > 0 {
+	if len(r.customMarshalers) > 0 || len(r.customPointers) > 0 {
 		if node := r.representCustom(tag, in, except); node != nil {
 			return node
 		}
@@ -169,7 +172,13 @@ func (r *Representer) representExcept(tag string, in reflect.Value, except refle
 
 // representCustom calls the custom marshaler for in or the value it points to.
 // It returns nil if there is none, or if it is the one for except.
-func (r *Representer) representCustom(tag string, in reflect.Value, except reflect.Type) *Node {
+func (r *Representer) representCustom(tag string, in reflect.Value, except any) *Node {
+	if in.Kind() == reflect.Pointer {
+		ptr := in.Interface()
+		if marshaler := r.customPointers[ptr]; marshaler != nil && ptr != except {
+			return r.callCustomMarshaler(tag, in, marshaler, ptr)
+		}
+	}
 	typ := in.Type()
 	if typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
@@ -188,18 +197,23 @@ func (r *Representer) representCustom(tag string, in reflect.Value, except refle
 		(in.IsNil() || in.Elem().Kind() == reflect.Pointer && in.Elem().IsNil()) {
 		return r.nilv()
 	}
+	return r.callCustomMarshaler(tag, in, marshaler, typ)
+}
 
+// callCustomMarshaler represents the result of a custom marshaler, which is not
+// called again for except.
+func (r *Representer) callCustomMarshaler(tag string, in reflect.Value, marshaler CustomMarshaler, except any) *Node {
 	r.customDepth++
 	defer func() { r.customDepth-- }()
 	if r.customDepth > maxCustomDepth {
 		failDumpf(RepresenterStage, r.formatDumpError,
-			"custom marshaler for %s: nested too deeply", typ)
+			"custom marshaler for %s: nested too deeply", in.Type())
 	}
 	v, err := marshaler(in.Interface())
 	if err != nil {
 		failDump(RepresenterStage, err, r.formatDumpError)
 	}
-	return r.representExcept(tag, reflect.ValueOf(v), typ)
+	return r.representExcept(tag, reflect.ValueOf(v), except)
 }
 
 // mapv converts a Go map to a YAML mapping node with sorted keys.

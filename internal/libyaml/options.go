@@ -66,6 +66,14 @@ type Options struct {
 	CustomMarshalers map[reflect.Type]CustomMarshaler
 	// ownCustomTypes is set if these maps are not shared.
 	ownCustomTypes bool
+	// CustomPointerUnmarshalers maps pointers to functions which construct the
+	// values they point to.
+	CustomPointerUnmarshalers map[any]CustomUnmarshaler
+	// CustomPointerMarshalers maps pointers to functions which represent them.
+	CustomPointerMarshalers map[any]CustomMarshaler
+	// ConstructorExclusions holds pointers to values whose own unmarshaling
+	// methods are not called.
+	ConstructorExclusions map[any]bool
 
 	// IndentConfig enables tab-aware structural indentation.
 	IndentConfig *IndentConfig
@@ -454,6 +462,66 @@ func WithQuotePreference(style QuoteStyle) Option {
 			return fmt.Errorf("invalid QuoteStyle value: %d", style)
 		}
 	}
+}
+
+// WithCustomPointerMarshaler registers a function which marshals the given
+// pointer, in preference to any other behavior.
+func WithCustomPointerMarshaler(ptr any, marshaler CustomMarshaler) Option {
+	return func(o *Options) error {
+		if err := checkCustomPointer(ptr, marshaler == nil); err != nil {
+			return err
+		}
+		if o.CustomPointerMarshalers == nil {
+			o.CustomPointerMarshalers = make(map[any]CustomMarshaler)
+		}
+		o.CustomPointerMarshalers[ptr] = marshaler
+		return nil
+	}
+}
+
+// WithCustomPointerUnmarshaler registers a function which unmarshals into the
+// given pointer, in preference to any other behavior.
+func WithCustomPointerUnmarshaler(ptr any, unmarshaler CustomUnmarshaler) Option {
+	return func(o *Options) error {
+		if err := checkCustomPointer(ptr, unmarshaler == nil); err != nil {
+			return err
+		}
+		if o.CustomPointerUnmarshalers == nil {
+			o.CustomPointerUnmarshalers = make(map[any]CustomUnmarshaler)
+		}
+		o.CustomPointerUnmarshalers[ptr] = unmarshaler
+		return nil
+	}
+}
+
+// WithConstructorExclusions disables the unmarshaling methods of the values
+// at the given pointers.
+func WithConstructorExclusions(ptrs ...any) Option {
+	return func(o *Options) error {
+		for _, ptr := range ptrs {
+			if err := checkCustomPointer(ptr, false); err != nil {
+				return err
+			}
+			if o.ConstructorExclusions == nil {
+				o.ConstructorExclusions = make(map[any]bool)
+			}
+			o.ConstructorExclusions[ptr] = true
+		}
+		return nil
+	}
+}
+
+func checkCustomPointer(ptr any, nilFunc bool) error {
+	v := reflect.ValueOf(ptr)
+	switch {
+	case v.Kind() != reflect.Pointer || v.IsNil():
+		return fmt.Errorf("yaml: need a non-nil pointer, got %T", ptr)
+	case v.Elem().Kind() == reflect.Pointer || v.Elem().Type() == nodeType:
+		return fmt.Errorf("yaml: pointers of type %T are not supported", ptr)
+	case nilFunc:
+		return fmt.Errorf("yaml: custom function for %T must not be nil", ptr)
+	}
+	return nil
 }
 
 // CombineOptions combines multiple options into a single Option.
